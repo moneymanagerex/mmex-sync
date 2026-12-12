@@ -391,6 +391,18 @@ impl Language {
     pub fn dialog_clear_server_msg(&self) -> &'static str {
         self.t("gui.dialog.clear_server.msg")
     }
+    pub fn dialog_sync_error_launch_title(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.title")
+    }
+    pub fn dialog_sync_error_launch_msg(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.msg")
+    }
+    pub fn dialog_sync_error_launch_msg_partial(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.msg_partial")
+    }
+    pub fn dialog_sync_error_launch_btn(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.btn_launch")
+    }
 
     pub fn help_title(&self) -> &'static str {
         self.t("gui.help.title")

@@ -264,6 +264,7 @@ async fn run_cli(args: CliArgs) -> Result<()> {
 
     // Gestione credenziali e autenticazione remota
     let mut current_profile = config_mgr.load_profile(&config.profile)?;
+    let mut pre_auth_error: Option<String> = None;
 
     if let (Some(user), Some(pass)) = (&config.user, &config.pass) {
         info!("{}", t("cli.remote_auth_start"));
@@ -286,30 +287,49 @@ async fn run_cli(args: CliArgs) -> Result<()> {
             }
         }
     } else if let Some(enc_token) = &current_profile.encrypted_token {
-        if let Ok(Some(tok)) = unprotect(enc_token, None) {
-            remote.set_token(tok, config.auth_collection.clone());
-            match remote.refresh_token().await {
-                Ok(refreshed) => {
-                    current_profile.pb_auth_collection = Some(refreshed.collection);
-                    if let Ok(enc_tok) = protect(&refreshed.token, None) {
-                        current_profile.encrypted_token = Some(enc_tok);
+        match unprotect(enc_token, None) {
+            Ok(Some(tok)) => {
+                remote.set_token(tok, config.auth_collection.clone());
+                if !remote.is_token_valid() {
+                    remote.invalidate_token();
+                    let msg = t("sync.token_invalid_or_expired").to_string();
+                    error!("{}", msg);
+                    pre_auth_error = Some(msg);
+                } else {
+                    match remote.refresh_token().await {
+                        Ok(refreshed) => {
+                            current_profile.pb_auth_collection = Some(refreshed.collection);
+                            if let Ok(enc_tok) = protect(&refreshed.token, None) {
+                                current_profile.encrypted_token = Some(enc_tok);
+                            }
+                            let _ = config_mgr.save_profile(&config.profile, &current_profile);
+                        }
+                        Err(e) => {
+                            remote.invalidate_token();
+                            let msg =
+                                t_fmt("sync.token_refresh_failed", &[("error", &e.to_string())]);
+                            error!("{}", msg);
+                            pre_auth_error = Some(msg);
+                        }
                     }
-                    let _ = config_mgr.save_profile(&config.profile, &current_profile);
-                }
-                Err(e) => {
-                    error!(
-                        "{}",
-                        t_fmt(
-                            "cli.remote_token_refresh_failed",
-                            &[("error", &e.to_string())]
-                        )
-                    );
                 }
             }
+            _ => {
+                let msg = t("sync.token_invalid_or_expired").to_string();
+                error!("{}", msg);
+                pre_auth_error = Some(msg);
+            }
         }
+    } else {
+        let msg = t("sync.token_invalid_or_expired").to_string();
+        error!("{}", msg);
+        pre_auth_error = Some(msg);
     }
 
     if args.clear_server {
+        if let Some(err_msg) = pre_auth_error {
+            return Err(mmex_sync::error::SyncError::RemoteAuth(err_msg).into());
+        }
         info!("{}", t("cli.cleaning_server_start"));
         remote
             .clear_remote_server(SYNC_ORDER)
@@ -357,6 +377,8 @@ async fn run_cli(args: CliArgs) -> Result<()> {
             default_mode: config.default_mode.clone(),
             options: sync_options,
             last_sync: config.last_sync.clone(),
+            nowait: args.nowait,
+            pre_auth_error,
         },
     );
 

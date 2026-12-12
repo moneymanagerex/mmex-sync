@@ -106,7 +106,7 @@ When `mmex-sync` starts, `main()` executes the following sequential steps:
    - Instantiates the remote server via `create_remote_server(&config.server_type, &config.url)`.
    - **Remote Authentication Flow in CLI:**
      - If both `config.user` and `config.pass` are provided, calls `remote.authenticate(user, pass).await`. On success, encrypts the returned JWT token with `protect(&auth.token, None)` and saves both `encrypted_token` and the resolved `pb_auth_collection` (`"users"` or `"_superusers"`) to `<profile>.mmex-sync.json`.
-     - Otherwise, if `current_profile.encrypted_token` exists, decrypts it with `unprotect(enc_token, None)`, calls `remote.set_token(tok, config.auth_collection.clone())`, and attempts `remote.refresh_token().await` (updating `encrypted_token` and `pb_auth_collection` in the profile on success, or logging an error without aborting if refresh fails).
+     - Otherwise, if `current_profile.encrypted_token` exists, decrypts it with `unprotect(enc_token, None)`, calls `remote.set_token(tok, config.auth_collection.clone())`, verifies `remote.is_token_valid()` locally, and attempts `remote.refresh_token().await` (updating `encrypted_token` and `pb_auth_collection` in the profile on success). If the token is missing, locally expired, or fails to refresh, invalidates the token, logs the error, and records `pre_auth_error` so `clearServer` and `sync` fail immediately while `run`/`watch` can prompt the user before launching MMEX.
    - If `--clearServer` is set (evaluated *after* the remote authentication block so the client carries an active authorization token), runs `remote.clear_remote_server(SYNC_ORDER).await` and exits.
    - Constructs `SyncOptions` and `SyncRunner` and executes `runner.run(requested_mode).await`.
 
@@ -219,6 +219,7 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
   - `GuiEvent::Status { message, is_error }`: Updates the bottom status bar.
   - `GuiEvent::SyncFinished { last_sync }`: Clears `self.is_working`; if `last_sync` is `Some(ts)`, updates `self.last_sync` and persists it into `<active_profile>.mmex-sync.json`.
   - `GuiEvent::TestFinished { success, message }` & `GuiEvent::ClearFinished { success, message }`: Clear `self.is_working` and update the bottom status bar.
+  - `GuiEvent::ConfirmLaunchMmexAfterSyncError { error, is_partial, responder }`: Displays a modal confirmation dialog in `run`/`watch` mode when pre-sync fails (e.g., expired token) or completes partially with errors, letting the user choose whether to launch MMEX anyway (`true`) or cancel (`false`).
 
 ### GUI Sections & Menus
 1. **Top Menu Bar:**
