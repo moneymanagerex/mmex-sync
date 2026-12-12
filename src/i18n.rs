@@ -230,6 +230,9 @@ impl Language {
     pub fn menu_help(&self) -> &'static str {
         self.t("gui.menu.help")
     }
+    pub fn menu_help_guide(&self) -> &'static str {
+        self.t("gui.menu.help.guide")
+    }
     pub fn menu_help_about(&self) -> &'static str {
         self.t("gui.menu.help.about")
     }
@@ -286,6 +289,9 @@ impl Language {
     pub fn field_mmex_exe(&self) -> &'static str {
         self.t("gui.field.mmex_exe")
     }
+    pub fn hint_mmex_cmd(&self) -> &'static str {
+        self.t("gui.hint.mmex_cmd")
+    }
     pub fn field_default_mode(&self) -> &'static str {
         self.t("gui.field.default_mode")
     }
@@ -303,6 +309,9 @@ impl Language {
     // Pulsanti
     pub fn btn_browse(&self) -> &'static str {
         self.t("gui.btn.browse")
+    }
+    pub fn btn_detect_mmex(&self) -> &'static str {
+        self.t("gui.btn.detect_mmex")
     }
     pub fn btn_new_db(&self) -> &'static str {
         self.t("gui.btn.new_db")
@@ -382,7 +391,25 @@ impl Language {
     pub fn dialog_clear_server_msg(&self) -> &'static str {
         self.t("gui.dialog.clear_server.msg")
     }
+    pub fn dialog_sync_error_launch_title(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.title")
+    }
+    pub fn dialog_sync_error_launch_msg(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.msg")
+    }
+    pub fn dialog_sync_error_launch_msg_partial(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.msg_partial")
+    }
+    pub fn dialog_sync_error_launch_btn(&self) -> &'static str {
+        self.t("gui.dialog.sync_error_launch.btn_launch")
+    }
 
+    pub fn help_title(&self) -> &'static str {
+        self.t("gui.help.title")
+    }
+    pub fn help_search_hint(&self) -> &'static str {
+        self.t("gui.help.search_hint")
+    }
     pub fn about_title(&self) -> &'static str {
         self.t("gui.about.title")
     }
@@ -405,6 +432,12 @@ impl Language {
     }
     pub fn msg_operation_in_progress(&self) -> &'static str {
         self.t("gui.msg.operation_in_progress")
+    }
+    pub fn msg_mmex_detected(&self, cmd: &str) -> String {
+        self.t_fmt("gui.msg.mmex_detected", &[("cmd", cmd)])
+    }
+    pub fn msg_mmex_not_found(&self) -> &'static str {
+        self.t("gui.msg.mmex_not_found")
     }
 
     // Aggiornamento Software
@@ -606,5 +639,18 @@ mod tests {
     fn test_fallback_on_missing_key() {
         let fallback_result = translate(Language::It, "chiave_fittizia_inesistente_12345");
         assert_eq!(fallback_result, "");
+    }
+
+    #[test]
+    fn test_help_i18n_keys() {
+        assert_eq!(Language::En.menu_help_guide(), "User Guide");
+        assert_eq!(Language::En.help_title(), "MMEX-Sync — User Guide");
+        assert_eq!(Language::En.help_search_hint(), "Search in guide...");
+
+        for lang in [Language::It, Language::Fr, Language::De, Language::Es] {
+            assert!(!lang.menu_help_guide().is_empty());
+            assert!(!lang.help_title().is_empty());
+            assert!(!lang.help_search_hint().is_empty());
+        }
     }
 }

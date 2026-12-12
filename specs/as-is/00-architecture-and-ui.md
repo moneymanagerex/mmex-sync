@@ -38,9 +38,13 @@ src/
 │   ├── mod.rs              # Re-exports for SyncEngine and SyncRunner
 │   ├── engine.rs           # SyncEngine: atomic INIT -> PUSH (deletions + records) -> PULL orchestration
 │   └── runner.rs           # SyncRunner: execution modes ("sync", "run", "watch")
+├── util/
+│   ├── mod.rs              # Re-exports for LauncherCommand, auto_detect_mmex, which, and find_in_path
+│   └── launcher.rs         # Multi-platform MMEX launcher command parser, shell tokenizer, $PATH lookup, and heuristic auto-detection
 └── gui/                    # Compiled only when feature "gui" is enabled (default = ["gui"])
     ├── mod.rs              # eframe::run_native launcher (800x640 viewport, min 640x480) + embedded PNG window icon loader
     ├── app.rs              # MmexSyncGuiApp state machine, background worker threads, and egui rendering
+    ├── help.rs             # Compile-time embedded docs/HELP.md (HELP_MARKDOWN) and searchable egui Markdown viewer
     └── i18n.rs             # Re-exports crate::i18n::*
 ```
 
@@ -102,7 +106,7 @@ When `mmex-sync` starts, `main()` executes the following sequential steps:
    - Instantiates the remote server via `create_remote_server(&config.server_type, &config.url)`.
    - **Remote Authentication Flow in CLI:**
      - If both `config.user` and `config.pass` are provided, calls `remote.authenticate(user, pass).await`. On success, encrypts the returned JWT token with `protect(&auth.token, None)` and saves both `encrypted_token` and the resolved `pb_auth_collection` (`"users"` or `"_superusers"`) to `<profile>.mmex-sync.json`.
-     - Otherwise, if `current_profile.encrypted_token` exists, decrypts it with `unprotect(enc_token, None)`, calls `remote.set_token(tok, config.auth_collection.clone())`, and attempts `remote.refresh_token().await` (updating `encrypted_token` and `pb_auth_collection` in the profile on success, or logging an error without aborting if refresh fails).
+     - Otherwise, if `current_profile.encrypted_token` exists, decrypts it with `unprotect(enc_token, None)`, calls `remote.set_token(tok, config.auth_collection.clone())`, verifies `remote.is_token_valid()` locally, and attempts `remote.refresh_token().await` (updating `encrypted_token` and `pb_auth_collection` in the profile on success). If the token is missing, locally expired, or fails to refresh, invalidates the token, logs the error, and records `pre_auth_error` so `clearServer` and `sync` fail immediately while `run`/`watch` can prompt the user before launching MMEX.
    - If `--clearServer` is set (evaluated *after* the remote authentication block so the client carries an active authorization token), runs `remote.clear_remote_server(SYNC_ORDER).await` and exits.
    - Constructs `SyncOptions` and `SyncRunner` and executes `runner.run(requested_mode).await`.
 
@@ -125,7 +129,7 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
 | `--db <PATH>` | `db` | `Option<PathBuf>` | `MMEX_DB_PATH` | Path to local `.mmb` or `.emb` file |
 | `--filePassword <PWD>` | `file_password` | `Option<String>` | `MMEX_FILE_PASSWORD` | Password for encrypted `.emb` database |
 | `--saveFilePassword <VAL>` | `save_file_password` | `Option<String>` | — | Whether to save `.emb` password (`yes`/`no`) |
-| `--exe <PATH>` | `exe` | `Option<PathBuf>` | `MMEX_EXE_PATH` | Path to the MMEX desktop executable |
+| `--exe <PATH_OR_CMD>` | `exe` | `Option<String>` | `MMEX_EXE_PATH` | Path or launch command for Money Manager Ex (e.g., `/usr/bin/mmex` or `"flatpak run org.moneymanagerex.MMEX"`) |
 | `--create` | `create` | `bool` | — | Creates and initializes an empty MMEX database |
 | `--serverType <TYPE>` | `server_type` | `Option<String>` | `MMEX_REMOTE_PROVIDER` | Remote backend type (default: `pocketbase`) |
 | `--url <URL>` | `url` | `Option<String>` | `MMEX_REMOTE_URL` | Remote server URL (default: `http://127.0.0.1:8090`) |
@@ -191,7 +195,7 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
 - `url`: `args.url` -> `profile.pb_url` -> `"http://127.0.0.1:8090"`.
 - `user`: `args.user` -> `profile.pb_user`.
 - `pass`: `args.pass` (never stored in plaintext).
-- `mmex_exe`: `args.exe` -> `profile.mmex_exe` (with `expand_tilde()`).
+- `mmex_exe`: `args.exe` -> `profile.mmex_exe` (trimmed `String`, supporting both direct executable paths and multi-token launch commands such as `flatpak run org.moneymanagerex.MMEX`, parsed via `LauncherCommand::parse()`).
 - `default_mode`: `args.set_default_mode` -> `profile.default_mode` -> `"run"`.
 - `save_file_password`: `true` unless the string value is `"no"`, `"false"`, or `"n"` (case-insensitive).
 - `file_password`: `args.file_password` (note: in CLI mode, `get_effective_config` reads `args.file_password`, whereas in GUI mode `load_profile_data` also decrypts `profile.encrypted_file_password` via `unprotect`).
@@ -204,6 +208,7 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
 - Launched via `eframe::run_native("MMEX-Sync", ...)` with window title `"MMEX-Sync - Configuration & Synchronization Gateway"`.
 - Initial window size: `800.0 x 640.0` (minimum `640.0 x 480.0`).
 - **Window Icon (`load_window_icon`):** Embeds `assets/icons/icon.png` at compile time via `include_bytes!`, decodes it into raw RGBA8 bytes via `image::load_from_memory`, wraps it into `Arc<egui::IconData>`, and injects it into `ViewportBuilder` via `.with_icon(icon)`.
+- **Linux / WSLg Display Backend Selection (`configure_linux_display_backend`):** On Linux (`#[cfg(target_os = "linux")]`), if both `DISPLAY` and `WAYLAND_DISPLAY` are present (and `MMEX_FORCE_WAYLAND` is not set) and either WSL (`WSL_DISTRO_NAME`, `WSL_INTEROP`, `/mnt/wslg`) is detected or `/dev/dri` (`renderD128` / `card0`) is absent, `run_gui` unsets `WAYLAND_DISPLAY` before initializing `eframe` so `winit`/`glutin` uses the X11 backend (`DISPLAY`) and avoids Wayland EGL `dri2`/Zink initialization failures.
 - Uses `egui::Visuals::dark()` with `window_rounding = 8.0` and `menu_rounding = 6.0`.
 
 ### Threading & Event Architecture
@@ -214,6 +219,7 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
   - `GuiEvent::Status { message, is_error }`: Updates the bottom status bar.
   - `GuiEvent::SyncFinished { last_sync }`: Clears `self.is_working`; if `last_sync` is `Some(ts)`, updates `self.last_sync` and persists it into `<active_profile>.mmex-sync.json`.
   - `GuiEvent::TestFinished { success, message }` & `GuiEvent::ClearFinished { success, message }`: Clear `self.is_working` and update the bottom status bar.
+  - `GuiEvent::ConfirmLaunchMmexAfterSyncError { error, is_partial, responder }`: Displays a modal confirmation dialog in `run`/`watch` mode when pre-sync fails (e.g., expired token) or completes partially with errors, letting the user choose whether to launch MMEX anyway (`true`) or cancel (`false`).
 
 ### GUI Sections & Menus
 1. **Top Menu Bar:**
@@ -222,12 +228,12 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
    - **Synchronization:** Full Sync (`push=true, pull=true`), Push Only (`push=true, pull=false`), Pull Only (`push=false, pull=true`), Test Connection, Force Mode checkbox.
    - **Preferences:** Language switcher (`🇮🇹 Italiano` / `🇬🇧 English`), which immediately updates `self.lang`, `CURRENT_LOCALE`, and saves `"language"` to `mmex-sync.config.json`.
    - **Tools:** Clear Local DB (confirmation modal), Clear Remote Server (confirmation modal), Check for Updates (checks GitHub Releases, displays status/release notes modal with direct download and install).
-   - **Help:** About modal.
+   - **Help:** User Guide (opens a resizable, searchable in-app Markdown viewer rendering the compile-time embedded `docs/HELP.md` with clickable `#anchor` Table of Contents navigation, external link opening, and Light/Dark theme-adaptive colors; also accessible via the `F1` shortcut) and About modal.
 2. **Central Panel:**
    - Active profile heading + `[DEFAULT]` badge.
    - Collapsible **Local MMEX Database** section: DB path input + Browse button + **➕ New DB...** button (`prompt_create_new_db`: opens `rfd::FileDialog::save_file()`, defaults extension to `.mmb` if omitted; for `.mmb` immediately saves the profile and initializes the schema on a background thread via `trigger_create_db_async()`; for `.emb` clears `file_password` and opens a dedicated password modal before initializing and encrypting the new `.emb` file); if path ends with `.emb` (case-insensitive), displays password input and "Save encrypted password in profile" checkbox.
    - Collapsible **Remote Server** section: Server Type combo (`PocketBase`), Server URL, User/Email, Password (masked). *(Note: `pbAuthCollection` is managed automatically in the profile and is not exposed in the UI).*
-   - Collapsible **Runner & Execution** section: MMEX Executable path + Browse, Default Mode combo (`run`, `sync`, `watch`), Auto-Start on Launch (`autoStart`) checkbox, Force Mode checkbox, Verbose checkbox.
+   - Collapsible **Runner & Execution** section: MMEX Executable / Command input (with hint placeholder) + Browse button + **Auto-Detect** button (`auto_detect_mmex()`: detects Flatpak `org.moneymanagerex.MMEX` or system binary on Linux, `%PATH%` / `%ProgramFiles%` / `%ProgramFiles(x86)%` / `%LOCALAPPDATA%` on Windows, and `/Applications` or `$PATH` on macOS), Default Mode combo (`run`, `sync`, `watch`), Auto-Start on Launch (`autoStart`) checkbox, Force Mode checkbox, Verbose checkbox.
    - **Auto-Start Countdown Banner:** When launched without `--gui` (`allow_auto_start == true`), if `autoStart == true` and the profile is ready (`dbPath` exists, `.emb` password present if `.emb`, `pbUrl` non-empty, and credentials or `encryptedToken` present), displays a 3-second animated countdown bar that can be cancelled via `Esc`, clicking `Cancel Auto-Start (Esc)`, or modifying any profile field; upon completion it launches `trigger_default_mode_async()` (`run`, `sync`, or `watch`).
    - Primary action buttons bar: `Run (<DEFAULT_MODE>)` (or `Stop Watch` while `watch` mode is active), `Full Sync`, `Push Only`, `Pull Only`, `Test Connection`, `Save Profile`.
    - Real-time Log Console with `Clear Logs` button.
@@ -254,7 +260,7 @@ All CLI flags use `clap` long options (case-sensitive as defined in `#[arg(long 
 
 ## Invarianti di Sistema
 
-1. **Zero External Runtime Asset Dependencies:** Localization catalogs (`en.json`, `it.json`), SQL schema definitions (`tables_v1_for_sync.sql`), and GUI window icons (`assets/icons/icon.png`) MUST remain embedded at compile time (`include_str!` / `include_bytes!`) so the compiled binary is 100% portable as a single file.
+1. **Zero External Runtime Asset Dependencies:** Localization catalogs (`en.json`, `it.json`, `fr.json`, `de.json`, `es.json`), application help documentation (`docs/HELP.md`), SQL schema definitions (`tables_v1_for_sync.sql`), and GUI window icons (`assets/icons/icon.png`) MUST remain embedded at compile time (`include_str!` / `include_bytes!`) so the compiled binary is 100% portable as a single file.
 2. **Strict Translation Key Parity:** `locales/en.json` and `locales/it.json` MUST contain the exact same set of keys (enforced by unit test `test_json_key_parity`).
 3. **Configuration Precedence:** Effective configuration MUST always follow `CLI Arguments / Environment Variables > Saved Profile JSON > Default Values`, unless `--ignoreProfile` is passed (which bypasses the saved Profile JSON).
 4. **Cross-Platform Configuration Path Compatibility:** Config files MUST be stored in `%APPDATA%\mmex-sync` on Windows and `~/.mmex-sync` on Linux/macOS to preserve compatibility with existing user profiles and `.key` files.

@@ -16,6 +16,7 @@ struct MockRemoteState {
     update_calls: usize,
     delete_calls: usize,
     last_filter: Option<String>,
+    fail_create_with_status: Option<u16>,
 }
 
 struct MockRemoteServer {
@@ -121,6 +122,12 @@ impl RemoteServer for MockRemoteServer {
     ) -> Result<RemoteRecord, SyncError> {
         let mut lock = self.state.lock().unwrap();
         lock.create_calls += 1;
+        if let Some(status) = lock.fail_create_with_status {
+            return Err(SyncError::RemoteApi {
+                status,
+                message: format!("Simulated HTTP {} on create", status),
+            });
+        }
         let id = format!("pb_{}_{}", collection, lock.create_calls);
 
         let rec = RemoteRecord {
@@ -456,4 +463,80 @@ async fn test_new_emb_ignores_stale_last_sync_on_initial_pull() {
         "Il Pull iniziale su DB vuoto deve ignorare last_sync e non applicare filtri temporali"
     );
     assert!(db.has_synced_data());
+}
+
+#[tokio::test]
+async fn test_sync_engine_rejects_invalid_or_expired_token() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("expired_token_test.mmb");
+
+    let mut db = DatabaseService::connect(&db_path, false, None, true).expect("connect create");
+    db.init_schema().expect("init_schema");
+
+    let remote_state = Arc::new(Mutex::new(MockRemoteState::default()));
+    let mut remote = MockRemoteServer::new(remote_state.clone());
+    remote.invalidate_token();
+
+    let options = SyncOptions {
+        init: true,
+        push: true,
+        pull: true,
+        force: false,
+        verbose: false,
+    };
+
+    let mut engine = SyncEngine::new(&mut db, &mut remote, options, None);
+    let res = engine.run_cycle().await;
+    assert!(
+        matches!(res, Err(SyncError::RemoteAuth(_))),
+        "SyncEngine deve fallire subito con RemoteAuth se il token non è valido"
+    );
+    let lock = remote_state.lock().unwrap();
+    assert_eq!(lock.create_calls, 0);
+    assert_eq!(lock.update_calls, 0);
+}
+
+#[tokio::test]
+async fn test_sync_engine_tracks_partial_errors_and_aborts_on_401() {
+    let dir = tempdir().expect("tempdir");
+    let db_path = dir.path().join("partial_and_401_test.mmb");
+
+    let mut db = DatabaseService::connect(&db_path, false, None, true).expect("connect create");
+    db.init_schema().expect("init_schema");
+    db.raw_conn()
+        .execute(
+            "INSERT INTO TAG_V1 (TAGNAME, ACTIVE) VALUES ('ErrTag', 1)",
+            [],
+        )
+        .expect("insert tag");
+
+    // 1. Errore non-auth (500) -> sync parziale con stats.errors > 0
+    let remote_state = Arc::new(Mutex::new(MockRemoteState {
+        fail_create_with_status: Some(500),
+        ..Default::default()
+    }));
+    let mut remote = MockRemoteServer::new(remote_state.clone());
+    let options = SyncOptions {
+        init: false,
+        push: true,
+        pull: false,
+        force: false,
+        verbose: false,
+    };
+
+    let mut engine = SyncEngine::new(&mut db, &mut remote, options.clone(), None);
+    let (stats, _) = engine
+        .run_cycle()
+        .await
+        .expect("500 push error should be recorded as partial sync");
+    assert_eq!(stats.errors, 1);
+
+    // 2. Errore auth (401) durante push -> abort immediato del ciclo
+    remote_state.lock().unwrap().fail_create_with_status = Some(401);
+    let mut engine2 = SyncEngine::new(&mut db, &mut remote, options, None);
+    let res = engine2.run_cycle().await;
+    assert!(
+        matches!(res, Err(SyncError::RemoteApi { status: 401, .. })),
+        "Errore 401 durante push deve interrompere subito il ciclo di sync"
+    );
 }

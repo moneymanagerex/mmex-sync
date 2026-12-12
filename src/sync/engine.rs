@@ -59,6 +59,7 @@ pub struct SyncStats {
     pub pulled_records: usize,
     pub deleted_records: usize,
     pub conflicts_resolved: usize,
+    pub errors: usize,
 }
 
 /// Motore atomico di sincronizzazione che orchestra DatabaseService e RemoteServer
@@ -100,6 +101,13 @@ impl<'a> SyncEngine<'a> {
             )
         );
 
+        // 0. Verifica preventiva della validità del token remoto prima di avviare PUSH/PULL
+        if (self.options.push || self.options.pull) && !self.remote.is_token_valid() {
+            return Err(SyncError::RemoteAuth(
+                crate::i18n::t("sync.token_invalid_or_expired").to_string(),
+            ));
+        }
+
         // 1. INIT: Assicura la presenza di trigger e colonne tecniche
         if self.options.init {
             info!("{}", crate::i18n::t("sync.init_schema"));
@@ -138,18 +146,34 @@ impl<'a> SyncEngine<'a> {
         // 4. FLUSH: Ricifra e salva su disco se il DB è .emb ed è stato modificato (anche in Push-Only o Init-Only)
         self.db.flush()?;
 
-        info!(
-            "{}",
-            crate::i18n::t_fmt(
-                "sync.cycle_complete",
-                &[
-                    ("pushed", &stats.pushed_records.to_string()),
-                    ("pulled", &stats.pulled_records.to_string()),
-                    ("deleted", &stats.deleted_records.to_string()),
-                    ("conflicts", &stats.conflicts_resolved.to_string()),
-                ]
-            )
-        );
+        if stats.errors > 0 {
+            warn!(
+                "{}",
+                crate::i18n::t_fmt(
+                    "sync.partial_sync_warning",
+                    &[
+                        ("errors", &stats.errors.to_string()),
+                        ("pushed", &stats.pushed_records.to_string()),
+                        ("pulled", &stats.pulled_records.to_string()),
+                        ("deleted", &stats.deleted_records.to_string()),
+                        ("conflicts", &stats.conflicts_resolved.to_string()),
+                    ]
+                )
+            );
+        } else {
+            info!(
+                "{}",
+                crate::i18n::t_fmt(
+                    "sync.cycle_complete",
+                    &[
+                        ("pushed", &stats.pushed_records.to_string()),
+                        ("pulled", &stats.pulled_records.to_string()),
+                        ("deleted", &stats.deleted_records.to_string()),
+                        ("conflicts", &stats.conflicts_resolved.to_string()),
+                    ]
+                )
+            );
+        }
         Ok((stats, new_sync_time))
     }
 
@@ -189,6 +213,10 @@ impl<'a> SyncEngine<'a> {
                     stats.deleted_records += 1;
                 }
                 Err(err) => {
+                    if is_auth_error(&err) {
+                        return Err(err);
+                    }
+                    stats.errors += 1;
                     warn!(
                         "{}",
                         crate::i18n::t_fmt(
@@ -283,6 +311,10 @@ impl<'a> SyncEngine<'a> {
         error: SyncError,
         stats: &mut SyncStats,
     ) -> Result<(), SyncError> {
+        if is_auth_error(&error) {
+            return Err(error);
+        }
+
         if matches!(error, SyncError::UniqueConstraintViolation { .. }) {
             debug!(
                 "Violazione unicità remota su {}. Ricerca record esistente...",
@@ -340,6 +372,7 @@ impl<'a> SyncEngine<'a> {
             }
         }
 
+        stats.errors += 1;
         warn!(
             "{}",
             crate::i18n::t_fmt(
@@ -391,6 +424,18 @@ impl<'a> SyncEngine<'a> {
         self.db.reset_unfinished_ops(table)?;
         Ok(())
     }
+}
+
+/// Verifica se un errore è dovuto a token scaduto, mancante o non autorizzato (401/403)
+fn is_auth_error(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::RemoteAuth(_)
+            | SyncError::RemoteApi {
+                status: 401 | 403,
+                ..
+            }
+    )
 }
 
 /// Converte i campi di un LocalRecord nel formato JSON di invio

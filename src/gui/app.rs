@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
@@ -16,6 +15,7 @@ use crate::domain::sync_order::SYNC_ORDER;
 use crate::gui::i18n::Language;
 use crate::remoteserver::create_remote_server;
 use crate::sync::engine::{SyncEngine, SyncOptions};
+use crate::util::{auto_detect_mmex, LauncherCommand};
 
 const AUTOSTART_COUNTDOWN_SECS: f32 = 3.0;
 
@@ -58,6 +58,41 @@ pub enum GuiEvent {
         success: bool,
         message: String,
     },
+    ConfirmLaunchMmexAfterSyncError {
+        error: String,
+        is_partial: bool,
+        responder: Sender<bool>,
+    },
+}
+
+/// Esito strutturato di un singolo ciclo di sincronizzazione eseguito nel worker thread
+enum SyncStepResult {
+    Success {
+        last_sync: Option<String>,
+    },
+    Partial {
+        last_sync: Option<String>,
+        error: String,
+    },
+    Error(String),
+}
+
+impl SyncStepResult {
+    fn last_sync(&self) -> Option<String> {
+        match self {
+            SyncStepResult::Success { last_sync } | SyncStepResult::Partial { last_sync, .. } => {
+                last_sync.clone()
+            }
+            SyncStepResult::Error(_) => None,
+        }
+    }
+}
+
+/// Stato del dialogo modale di conferma avvio MMEX in caso di errore/sync parziale
+struct LaunchMmexConfirmState {
+    error: String,
+    is_partial: bool,
+    responder: Sender<bool>,
 }
 
 /// Stato del dialogo modale di aggiornamento software
@@ -83,7 +118,7 @@ struct WorkerSyncContext {
     pass: Option<String>,
     encrypted_token: Option<String>,
     auth_collection: Option<String>,
-    mmex_exe: Option<PathBuf>,
+    mmex_exe: Option<String>,
     last_sync: Option<String>,
     force: bool,
     verbose: bool,
@@ -138,7 +173,11 @@ pub struct MmexSyncGuiApp {
     dialog_delete_confirm: bool,
     dialog_clear_db_confirm: bool,
     dialog_clear_server_confirm: bool,
+    dialog_launch_mmex_confirm: Option<LaunchMmexConfirmState>,
     dialog_about: bool,
+    dialog_help: bool,
+    help_search_query: String,
+    help_scroll_anchor: Option<String>,
     update_state: UpdateDialogState,
 }
 
@@ -212,7 +251,11 @@ impl MmexSyncGuiApp {
             dialog_delete_confirm: false,
             dialog_clear_db_confirm: false,
             dialog_clear_server_confirm: false,
+            dialog_launch_mmex_confirm: None,
             dialog_about: false,
+            dialog_help: false,
+            help_search_query: String::new(),
+            help_scroll_anchor: None,
             update_state: UpdateDialogState::None,
         };
 
@@ -238,7 +281,7 @@ impl MmexSyncGuiApp {
             app.pb_pass = pass.clone();
         }
         if let Some(exe) = &args.exe {
-            app.mmex_exe = exe.to_string_lossy().to_string();
+            app.mmex_exe = exe.clone();
         }
 
         // Avvio eventuale del countdown di 3 secondi se allow_auto_start è true e il profilo è pronto
@@ -444,7 +487,7 @@ impl MmexSyncGuiApp {
         let mmex_exe = if self.mmex_exe.trim().is_empty() {
             None
         } else {
-            Some(expand_tilde(Path::new(self.mmex_exe.trim())))
+            Some(self.mmex_exe.trim().to_string())
         };
 
         WorkerSyncContext {
@@ -480,7 +523,7 @@ impl MmexSyncGuiApp {
         self.status_message = Some((self.lang.msg_sync_running().to_string(), false));
 
         let tx = self.tx.clone();
-        let ctx = self.build_worker_context();
+        let mut ctx = self.build_worker_context();
 
         std::thread::spawn(move || {
             let rt = match tokio::runtime::Builder::new_current_thread()
@@ -502,8 +545,10 @@ impl MmexSyncGuiApp {
             };
 
             rt.block_on(async move {
-                let new_ts = execute_single_sync_step(&tx, &ctx, push, pull).await;
-                let _ = tx.send(GuiEvent::SyncFinished { last_sync: new_ts });
+                let res = execute_single_sync_step(&tx, &mut ctx, push, pull).await;
+                let _ = tx.send(GuiEvent::SyncFinished {
+                    last_sync: res.last_sync(),
+                });
             });
         });
     }
@@ -568,17 +613,40 @@ impl MmexSyncGuiApp {
                         let _ = tx.send(GuiEvent::Log(
                             crate::i18n::t("sync.pre_sync_start").to_string(),
                         ));
-                        if let Some(ts) = execute_single_sync_step(&tx, &ctx, true, true).await {
+                        let pre_sync_res =
+                            execute_single_sync_step(&tx, &mut ctx, true, true).await;
+                        if let Some(ts) = pre_sync_res.last_sync() {
                             ctx.last_sync = Some(ts.clone());
                             let _ = tx.send(GuiEvent::LastSyncUpdated(ts));
                         }
 
-                        match &ctx.mmex_exe {
-                            Some(exe) if exe.exists() => {
+                        match ctx.mmex_exe.as_deref().and_then(LauncherCommand::parse) {
+                            Some(launcher) if launcher.is_available() => {
+                                let launch_confirmed = match pre_sync_res {
+                                    SyncStepResult::Success { .. } => true,
+                                    SyncStepResult::Partial { error, .. } => {
+                                        ask_gui_confirm_launch_mmex(&tx, error, true)
+                                    }
+                                    SyncStepResult::Error(error) => {
+                                        ask_gui_confirm_launch_mmex(&tx, error, false)
+                                    }
+                                };
+
+                                if !launch_confirmed {
+                                    let _ = tx.send(GuiEvent::Log(format!(
+                                        "⚠️ {}",
+                                        crate::i18n::t("sync.launch_mmex_cancelled")
+                                    )));
+                                    let _ = tx.send(GuiEvent::SyncFinished {
+                                        last_sync: ctx.last_sync,
+                                    });
+                                    return;
+                                }
+
                                 let launch_msg = crate::i18n::t_fmt(
                                     "sync.mmex_process_start",
                                     &[
-                                        ("exe", &exe.display().to_string()),
+                                        ("exe", &launcher.display_command()),
                                         ("db", &ctx.db_path.display().to_string()),
                                     ],
                                 );
@@ -588,17 +656,18 @@ impl MmexSyncGuiApp {
                                     is_error: false,
                                 });
 
-                                match Command::new(exe).arg(&ctx.db_path).status() {
+                                match launcher.build_command(&ctx.db_path).status() {
                                     Ok(status) => {
                                         let fin_msg = crate::i18n::t_fmt(
                                             "sync.mmex_process_finished",
                                             &[("status", &status.to_string())],
                                         );
                                         let _ = tx.send(GuiEvent::Log(fin_msg));
-                                        let final_ts =
-                                            execute_single_sync_step(&tx, &ctx, true, true).await;
+                                        let final_res =
+                                            execute_single_sync_step(&tx, &mut ctx, true, true)
+                                                .await;
                                         let _ = tx.send(GuiEvent::SyncFinished {
-                                            last_sync: final_ts.or(ctx.last_sync),
+                                            last_sync: final_res.last_sync().or(ctx.last_sync),
                                         });
                                     }
                                     Err(e) => {
@@ -630,17 +699,42 @@ impl MmexSyncGuiApp {
                         let _ = tx.send(GuiEvent::Log(
                             crate::i18n::t("sync.watch_pre_sync_start").to_string(),
                         ));
-                        if let Some(ts) = execute_single_sync_step(&tx, &ctx, true, true).await {
+                        let pre_sync_res =
+                            execute_single_sync_step(&tx, &mut ctx, true, true).await;
+                        if let Some(ts) = pre_sync_res.last_sync() {
                             ctx.last_sync = Some(ts.clone());
                             let _ = tx.send(GuiEvent::LastSyncUpdated(ts));
                         }
 
-                        if let Some(exe) = &ctx.mmex_exe {
-                            if exe.exists() {
+                        if let Some(launcher) =
+                            ctx.mmex_exe.as_deref().and_then(LauncherCommand::parse)
+                        {
+                            if launcher.is_available() {
+                                let launch_confirmed = match pre_sync_res {
+                                    SyncStepResult::Success { .. } => true,
+                                    SyncStepResult::Partial { error, .. } => {
+                                        ask_gui_confirm_launch_mmex(&tx, error, true)
+                                    }
+                                    SyncStepResult::Error(error) => {
+                                        ask_gui_confirm_launch_mmex(&tx, error, false)
+                                    }
+                                };
+
+                                if !launch_confirmed {
+                                    let _ = tx.send(GuiEvent::Log(format!(
+                                        "⚠️ {}",
+                                        crate::i18n::t("sync.launch_mmex_cancelled")
+                                    )));
+                                    let _ = tx.send(GuiEvent::SyncFinished {
+                                        last_sync: ctx.last_sync,
+                                    });
+                                    return;
+                                }
+
                                 let _ = tx.send(GuiEvent::Log(
                                     crate::i18n::t("sync.mmex_background_start").to_string(),
                                 ));
-                                let _ = Command::new(exe).arg(&ctx.db_path).spawn();
+                                let _ = launcher.build_command(&ctx.db_path).spawn();
                             }
                         }
 
@@ -675,7 +769,9 @@ impl MmexSyncGuiApp {
                                     crate::i18n::t("sync.watch_file_changed").to_string(),
                                 ));
                                 if let Some(ts) =
-                                    execute_single_sync_step(&tx, &ctx, true, true).await
+                                    execute_single_sync_step(&tx, &mut ctx, true, true)
+                                        .await
+                                        .last_sync()
                                 {
                                     ctx.last_sync = Some(ts.clone());
                                     let _ = tx.send(GuiEvent::LastSyncUpdated(ts));
@@ -692,8 +788,10 @@ impl MmexSyncGuiApp {
                         });
                     }
                     _ => {
-                        let new_ts = execute_single_sync_step(&tx, &ctx, true, true).await;
-                        let _ = tx.send(GuiEvent::SyncFinished { last_sync: new_ts });
+                        let res = execute_single_sync_step(&tx, &mut ctx, true, true).await;
+                        let _ = tx.send(GuiEvent::SyncFinished {
+                            last_sync: res.last_sync(),
+                        });
                     }
                 }
             });
@@ -841,7 +939,7 @@ impl MmexSyncGuiApp {
         self.save_current_profile();
         self.is_working = true;
         let tx = self.tx.clone();
-        let ctx = self.build_worker_context();
+        let mut ctx = self.build_worker_context();
 
         std::thread::spawn(move || {
             let mut db = match DatabaseService::connect(
@@ -886,8 +984,11 @@ impl MmexSyncGuiApp {
                     .enable_all()
                     .build()
                 {
-                    let new_ts = rt
-                        .block_on(async { execute_single_sync_step(&tx, &ctx, false, true).await });
+                    let new_ts = rt.block_on(async {
+                        execute_single_sync_step(&tx, &mut ctx, false, true)
+                            .await
+                            .last_sync()
+                    });
                     if let Some(ts) = new_ts {
                         let _ = tx.send(GuiEvent::SyncFinished {
                             last_sync: Some(ts),
@@ -1017,17 +1118,55 @@ impl MmexSyncGuiApp {
                         }
                     }
                 } else if let Some(enc_token) = &encrypted_token {
-                    if let Ok(Some(tok)) = unprotect(enc_token, None) {
-                        remote.set_token(tok, auth_collection);
-                        if let Ok(refreshed) = remote.refresh_token().await {
-                            if let Ok(enc_tok) = protect(&refreshed.token, None) {
-                                let _ = tx.send(GuiEvent::TokenUpdated {
-                                    encrypted_token: enc_tok,
-                                    auth_collection: refreshed.collection,
+                    match unprotect(enc_token, None) {
+                        Ok(Some(tok)) => {
+                            remote.set_token(tok, auth_collection);
+                            if !remote.is_token_valid() {
+                                remote.invalidate_token();
+                                let _ = tx.send(GuiEvent::ClearFinished {
+                                    success: false,
+                                    message: crate::i18n::t("sync.token_invalid_or_expired")
+                                        .to_string(),
                                 });
+                                return;
+                            }
+                            match remote.refresh_token().await {
+                                Ok(refreshed) => {
+                                    if let Ok(enc_tok) = protect(&refreshed.token, None) {
+                                        let _ = tx.send(GuiEvent::TokenUpdated {
+                                            encrypted_token: enc_tok,
+                                            auth_collection: refreshed.collection,
+                                        });
+                                    }
+                                }
+                                Err(e) => {
+                                    remote.invalidate_token();
+                                    let _ = tx.send(GuiEvent::ClearFinished {
+                                        success: false,
+                                        message: crate::i18n::t_fmt(
+                                            "sync.token_refresh_failed",
+                                            &[("error", &e.to_string())],
+                                        ),
+                                    });
+                                    return;
+                                }
                             }
                         }
+                        _ => {
+                            let _ = tx.send(GuiEvent::ClearFinished {
+                                success: false,
+                                message: crate::i18n::t("sync.token_invalid_or_expired")
+                                    .to_string(),
+                            });
+                            return;
+                        }
                     }
+                } else {
+                    let _ = tx.send(GuiEvent::ClearFinished {
+                        success: false,
+                        message: crate::i18n::t("sync.token_invalid_or_expired").to_string(),
+                    });
+                    return;
                 }
 
                 match remote.clear_remote_server(SYNC_ORDER).await {
@@ -1255,18 +1394,53 @@ impl MmexSyncGuiApp {
                         self.update_state = UpdateDialogState::Error(message);
                     }
                 }
+                GuiEvent::ConfirmLaunchMmexAfterSyncError {
+                    error,
+                    is_partial,
+                    responder,
+                } => {
+                    self.dialog_launch_mmex_confirm = Some(LaunchMmexConfirmState {
+                        error,
+                        is_partial,
+                        responder,
+                    });
+                }
             }
         }
     }
 }
 
+/// Chiede conferma alla GUI (bloccando il worker thread) se avviare MMEX nonostante un errore di sync
+fn ask_gui_confirm_launch_mmex(tx: &Sender<GuiEvent>, error: String, is_partial: bool) -> bool {
+    let (resp_tx, resp_rx) = channel();
+    if tx
+        .send(GuiEvent::ConfirmLaunchMmexAfterSyncError {
+            error,
+            is_partial,
+            responder: resp_tx,
+        })
+        .is_err()
+    {
+        return false;
+    }
+
+    let confirmed = resp_rx.recv().unwrap_or(false);
+    if confirmed {
+        let _ = tx.send(GuiEvent::Log(format!(
+            "⚠️ {}",
+            crate::i18n::t("sync.launch_mmex_anyway_confirmed")
+        )));
+    }
+    confirmed
+}
+
 /// Funzione helper eseguita nel worker thread per connettere DB, autenticare il client remoto ed eseguire un ciclo SyncEngine
 async fn execute_single_sync_step(
     tx: &Sender<GuiEvent>,
-    ctx: &WorkerSyncContext,
+    ctx: &mut WorkerSyncContext,
     push: bool,
     pull: bool,
-) -> Option<String> {
+) -> SyncStepResult {
     let _ = tx.send(GuiEvent::Log(crate::i18n::t_fmt(
         "gui.log.db_open",
         &[("path", &ctx.db_path.display().to_string())],
@@ -1280,30 +1454,32 @@ async fn execute_single_sync_step(
     ) {
         Ok(d) => d,
         Err(e) => {
+            let err_str = e.to_string();
             let _ = tx.send(GuiEvent::Status {
-                message: format!("{}: {}", crate::i18n::t("gui.msg.error"), e),
+                message: format!("{}: {}", crate::i18n::t("gui.msg.error"), err_str),
                 is_error: true,
             });
             let _ = tx.send(GuiEvent::Log(crate::i18n::t_fmt(
                 "gui.log.db_open_error",
-                &[("error", &e.to_string())],
+                &[("error", &err_str)],
             )));
-            return None;
+            return SyncStepResult::Error(err_str);
         }
     };
 
     let mut remote = match create_remote_server(&ctx.server_type, &ctx.url) {
         Ok(r) => r,
         Err(e) => {
+            let err_str = e.to_string();
             let _ = tx.send(GuiEvent::Status {
-                message: format!("{}: {}", crate::i18n::t("gui.msg.error"), e),
+                message: format!("{}: {}", crate::i18n::t("gui.msg.error"), err_str),
                 is_error: true,
             });
             let _ = tx.send(GuiEvent::Log(crate::i18n::t_fmt(
                 "gui.log.remote_error",
-                &[("error", &e.to_string())],
+                &[("error", &err_str)],
             )));
-            return None;
+            return SyncStepResult::Error(err_str);
         }
     };
 
@@ -1315,6 +1491,8 @@ async fn execute_single_sync_step(
         match remote.authenticate(u, p).await {
             Ok(auth) => {
                 if let Ok(enc_tok) = protect(&auth.token, None) {
+                    ctx.encrypted_token = Some(enc_tok.clone());
+                    ctx.auth_collection = Some(auth.collection.clone());
                     let _ = tx.send(GuiEvent::TokenUpdated {
                         encrypted_token: enc_tok,
                         auth_collection: auth.collection,
@@ -1322,30 +1500,78 @@ async fn execute_single_sync_step(
                 }
             }
             Err(e) => {
+                let err_str = e.to_string();
                 let _ = tx.send(GuiEvent::AuthCollectionReset);
                 let _ = tx.send(GuiEvent::Status {
-                    message: format!("{}: {}", crate::i18n::t("gui.msg.error"), e),
+                    message: format!("{}: {}", crate::i18n::t("gui.msg.error"), err_str),
                     is_error: true,
                 });
                 let _ = tx.send(GuiEvent::Log(crate::i18n::t_fmt(
                     "gui.log.remote_auth_failed",
-                    &[("error", &e.to_string())],
+                    &[("error", &err_str)],
                 )));
-                return None;
+                return SyncStepResult::Error(err_str);
             }
         }
     } else if let Some(enc_token) = &ctx.encrypted_token {
-        if let Ok(Some(tok)) = unprotect(enc_token, None) {
-            remote.set_token(tok, ctx.auth_collection.clone());
-            if let Ok(refreshed) = remote.refresh_token().await {
-                if let Ok(enc_tok) = protect(&refreshed.token, None) {
-                    let _ = tx.send(GuiEvent::TokenUpdated {
-                        encrypted_token: enc_tok,
-                        auth_collection: refreshed.collection,
+        match unprotect(enc_token, None) {
+            Ok(Some(tok)) => {
+                remote.set_token(tok, ctx.auth_collection.clone());
+                if !remote.is_token_valid() {
+                    remote.invalidate_token();
+                    let msg = crate::i18n::t("sync.token_invalid_or_expired").to_string();
+                    let _ = tx.send(GuiEvent::Log(format!("❌ {}", msg)));
+                    let _ = tx.send(GuiEvent::Status {
+                        message: msg.clone(),
+                        is_error: true,
                     });
+                    return SyncStepResult::Error(msg);
+                }
+
+                match remote.refresh_token().await {
+                    Ok(refreshed) => {
+                        if let Ok(enc_tok) = protect(&refreshed.token, None) {
+                            ctx.encrypted_token = Some(enc_tok.clone());
+                            ctx.auth_collection = Some(refreshed.collection.clone());
+                            let _ = tx.send(GuiEvent::TokenUpdated {
+                                encrypted_token: enc_tok,
+                                auth_collection: refreshed.collection,
+                            });
+                        }
+                    }
+                    Err(e) => {
+                        remote.invalidate_token();
+                        let msg = crate::i18n::t_fmt(
+                            "sync.token_refresh_failed",
+                            &[("error", &e.to_string())],
+                        );
+                        let _ = tx.send(GuiEvent::Log(format!("❌ {}", msg)));
+                        let _ = tx.send(GuiEvent::Status {
+                            message: msg.clone(),
+                            is_error: true,
+                        });
+                        return SyncStepResult::Error(msg);
+                    }
                 }
             }
+            _ => {
+                let msg = crate::i18n::t("sync.token_invalid_or_expired").to_string();
+                let _ = tx.send(GuiEvent::Log(format!("❌ {}", msg)));
+                let _ = tx.send(GuiEvent::Status {
+                    message: msg.clone(),
+                    is_error: true,
+                });
+                return SyncStepResult::Error(msg);
+            }
         }
+    } else {
+        let msg = crate::i18n::t("sync.token_invalid_or_expired").to_string();
+        let _ = tx.send(GuiEvent::Log(format!("❌ {}", msg)));
+        let _ = tx.send(GuiEvent::Status {
+            message: msg.clone(),
+            is_error: true,
+        });
+        return SyncStepResult::Error(msg);
     }
 
     let options = SyncOptions {
@@ -1360,32 +1586,55 @@ async fn execute_single_sync_step(
 
     match engine.run_cycle().await {
         Ok((stats, new_ts)) => {
-            let summary = crate::i18n::t_fmt(
-                "gui.log.sync_success",
-                &[
-                    ("pushed", &stats.pushed_records.to_string()),
-                    ("pulled", &stats.pulled_records.to_string()),
-                    ("deleted", &stats.deleted_records.to_string()),
-                    ("conflicts", &stats.conflicts_resolved.to_string()),
-                ],
-            );
-            let _ = tx.send(GuiEvent::Log(format!("✅ {}", summary)));
-            let _ = tx.send(GuiEvent::Status {
-                message: summary,
-                is_error: false,
-            });
-            new_ts
+            if stats.errors > 0 {
+                let summary = crate::i18n::t_fmt(
+                    "sync.partial_sync_warning",
+                    &[
+                        ("errors", &stats.errors.to_string()),
+                        ("pushed", &stats.pushed_records.to_string()),
+                        ("pulled", &stats.pulled_records.to_string()),
+                        ("deleted", &stats.deleted_records.to_string()),
+                        ("conflicts", &stats.conflicts_resolved.to_string()),
+                    ],
+                );
+                let _ = tx.send(GuiEvent::Log(summary.clone()));
+                let _ = tx.send(GuiEvent::Status {
+                    message: summary.clone(),
+                    is_error: true,
+                });
+                SyncStepResult::Partial {
+                    last_sync: new_ts,
+                    error: summary,
+                }
+            } else {
+                let summary = crate::i18n::t_fmt(
+                    "gui.log.sync_success",
+                    &[
+                        ("pushed", &stats.pushed_records.to_string()),
+                        ("pulled", &stats.pulled_records.to_string()),
+                        ("deleted", &stats.deleted_records.to_string()),
+                        ("conflicts", &stats.conflicts_resolved.to_string()),
+                    ],
+                );
+                let _ = tx.send(GuiEvent::Log(format!("✅ {}", summary)));
+                let _ = tx.send(GuiEvent::Status {
+                    message: summary,
+                    is_error: false,
+                });
+                SyncStepResult::Success { last_sync: new_ts }
+            }
         }
         Err(e) => {
+            let err_str = e.to_string();
             let _ = tx.send(GuiEvent::Log(crate::i18n::t_fmt(
                 "gui.log.sync_error",
-                &[("error", &e.to_string())],
+                &[("error", &err_str)],
             )));
             let _ = tx.send(GuiEvent::Status {
-                message: format!("{}: {}", crate::i18n::t("gui.msg.error"), e),
+                message: format!("{}: {}", crate::i18n::t("gui.msg.error"), err_str),
                 is_error: true,
             });
-            None
+            SyncStepResult::Error(err_str)
         }
     }
 }
@@ -1394,13 +1643,21 @@ impl eframe::App for MmexSyncGuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_events();
 
-        // Intercettazione tasto Esc per annullare il countdown di auto-start (o fermare Watch)
+        // Intercettazione tasto Esc per annullare il countdown di auto-start (o fermare Watch / chiudere conferma avvio MMEX)
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.countdown_start.is_some() {
+            if let Some(state) = self.dialog_launch_mmex_confirm.take() {
+                let _ = state.responder.send(false);
+            } else if self.countdown_start.is_some() {
                 self.cancel_autostart_countdown();
             } else if self.is_watching {
                 self.watch_stop_flag.store(true, Ordering::SeqCst);
             }
+        }
+
+        // Scorciatoia F1 per aprire il visualizzatore della guida utente
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.cancel_autostart_countdown();
+            self.dialog_help = true;
         }
 
         // Verifica scadenza countdown di 3 secondi
@@ -1679,6 +1936,12 @@ impl eframe::App for MmexSyncGuiApp {
 
                 // MENU AIUTO
                 ui.menu_button(self.lang.menu_help(), |ui| {
+                    if ui.button(self.lang.menu_help_guide()).clicked() {
+                        self.cancel_autostart_countdown();
+                        self.dialog_help = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
                     if ui.button(self.lang.menu_help_about()).clicked() {
                         self.cancel_autostart_countdown();
                         self.dialog_about = true;
@@ -1876,13 +2139,32 @@ impl eframe::App for MmexSyncGuiApp {
                 ui.collapsing(self.lang.section_runner(), |ui| {
                     ui.horizontal(|ui| {
                         ui.label(self.lang.field_mmex_exe());
-                        if ui.text_edit_singleline(&mut self.mmex_exe).changed() {
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.mmex_exe)
+                                    .hint_text(self.lang.hint_mmex_cmd()),
+                            )
+                            .changed()
+                        {
                             self.cancel_autostart_countdown();
                         }
                         if ui.button(self.lang.btn_browse()).clicked() {
                             self.cancel_autostart_countdown();
                             if let Some(file) = rfd::FileDialog::new().pick_file() {
                                 self.mmex_exe = file.to_string_lossy().to_string();
+                            }
+                        }
+                        if ui.button(self.lang.btn_detect_mmex()).clicked() {
+                            self.cancel_autostart_countdown();
+                            if let Some(detected) = auto_detect_mmex() {
+                                let msg = self.lang.msg_mmex_detected(&detected);
+                                self.mmex_exe = detected;
+                                self.status_message = Some((msg.clone(), false));
+                                self.add_log(msg);
+                            } else {
+                                let msg = self.lang.msg_mmex_not_found().to_string();
+                                self.status_message = Some((msg.clone(), true));
+                                self.add_log(format!("⚠️ {}", msg));
                             }
                         }
                     });
@@ -2232,6 +2514,57 @@ impl MmexSyncGuiApp {
                 });
         }
 
+        // Dialog Conferma Avvio MMEX dopo errore o sync parziale
+        if self.dialog_launch_mmex_confirm.is_some() {
+            let mut decision: Option<bool> = None;
+            let title = self.lang.dialog_sync_error_launch_title();
+            let prompt_msg = if self
+                .dialog_launch_mmex_confirm
+                .as_ref()
+                .map(|d| d.is_partial)
+                .unwrap_or(false)
+            {
+                self.lang.dialog_sync_error_launch_msg_partial()
+            } else {
+                self.lang.dialog_sync_error_launch_msg()
+            };
+            let error_detail = self
+                .dialog_launch_mmex_confirm
+                .as_ref()
+                .map(|d| d.error.clone())
+                .unwrap_or_default();
+            let btn_launch = self.lang.dialog_sync_error_launch_btn();
+            let btn_cancel = self.lang.btn_cancel();
+
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(480.0);
+                    ui.colored_label(egui::Color32::from_rgb(255, 180, 70), prompt_msg);
+                    ui.add_space(6.0);
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.colored_label(egui::Color32::from_rgb(255, 100, 100), &error_detail);
+                    });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(btn_launch).clicked() {
+                            decision = Some(true);
+                        }
+                        if ui.button(btn_cancel).clicked() {
+                            decision = Some(false);
+                        }
+                    });
+                });
+
+            if let Some(choice) = decision {
+                if let Some(state) = self.dialog_launch_mmex_confirm.take() {
+                    let _ = state.responder.send(choice);
+                }
+            }
+        }
+
         // Dialog Informazioni (About)
         if self.dialog_about {
             egui::Window::new(self.lang.about_title())
@@ -2245,6 +2578,66 @@ impl MmexSyncGuiApp {
                         self.dialog_about = false;
                     }
                 });
+        }
+
+        // Dialog Guida Utente (Help Viewer)
+        if self.dialog_help {
+            let mut open = self.dialog_help;
+            let mut close_clicked = false;
+            let title = self.lang.help_title();
+            let search_hint = self.lang.help_search_hint();
+            let close_label = self.lang.btn_close();
+
+            egui::Window::new(title)
+                .open(&mut open)
+                .resizable(true)
+                .default_size([700.0, 520.0])
+                .min_size([480.0, 360.0])
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("🔍");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.help_search_query)
+                                .hint_text(search_hint)
+                                .desired_width(ui.available_width() - 72.0),
+                        );
+                        if ui
+                            .add_enabled(!self.help_search_query.is_empty(), egui::Button::new("✖"))
+                            .clicked()
+                        {
+                            self.help_search_query.clear();
+                        }
+                        if ui.button("⬆").on_hover_text("Table of Contents").clicked() {
+                            self.help_search_query.clear();
+                            self.help_scroll_anchor = Some("table-of-contents".to_string());
+                        }
+                    });
+
+                    ui.separator();
+
+                    let scroll_height = (ui.available_height() - 40.0).max(160.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("help_guide_scroll")
+                        .max_height(scroll_height)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            crate::gui::help::render_help_markdown(
+                                ui,
+                                crate::gui::HELP_MARKDOWN,
+                                &mut self.help_search_query,
+                                &mut self.help_scroll_anchor,
+                            );
+                        });
+
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button(close_label).clicked() {
+                            close_clicked = true;
+                        }
+                    });
+                });
+
+            self.dialog_help = open && !close_clicked;
         }
 
         // Dialog Aggiornamento Software
