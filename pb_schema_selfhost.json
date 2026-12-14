@@ -1053,6 +1053,7 @@
     "system": false
   },
   {
+	"id": "pb_BUDGETSPLITTRANSACTIONS_V1",
     "name": "BUDGETSPLITTRANSACTIONS_V1",
     "type": "base",
     "fields": [
@@ -3834,7 +3835,7 @@
     ],
     "indexes": [
       "CREATE UNIQUE INDEX `idx_pk_pb_TAGLINK_V1` ON `TAGLINK_V1` (  `TAGLINKID`)",
-      "CREATE UNIQUE INDEX `idx_8cvv1pvauu` ON `TAGLINK_V1` (\n  `REFTYPE`,\n  `REFID`,\n  `TAGID`\n)"
+      "CREATE UNIQUE INDEX `idx_8cvv1pvauu` ON `TAGLINK_V1` (\n  `REFTYPE`,\n  `REFID`,\n  `TAGID`\n) WHERE _is_deleted = 0;"
     ],
     "system": false
   },

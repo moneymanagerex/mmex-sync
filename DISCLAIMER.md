@@ -1,24 +1,24 @@
-# MMEX Sync POC - Privacy Policy & Disclaimer
+# MMEX Sync (Beta) - Privacy Policy & Disclaimer
 
-### 1. Purpose of the POC
-This service is a **Proof of Concept (POC)** designed strictly for technical testing of the record-level synchronization engine for Money Manager Ex. It is not a commercial product.
+### 1. Beta Software Status
+**MMEX Sync** is currently in **BETA**—under active development and testing of the record-level synchronization engine for Money Manager Ex. It is an open-source community project, not a commercial product.
 
 ### 2. Assumption of Risk & Liability (Disclaimer)
-* **Production Database Risk**: While the system is designed to be safe, using this POC with a **production or real financial database** is done at the user's own risk. By using this service, the user explicitly accepts all risks of potential data loss, corruption, or inconsistency within their local SQLite (`.mmb`) file.
-* **No Liability**: The developer shall not be held responsible for any financial discrepancies, loss of information, or damages arising from the use of this experimental synchronization tool.
-* **No Guarantees**: The service is provided "AS-IS" without any warranties regarding uptime, data integrity, or synchronization accuracy.
+* **Database Backup & Risk**: While the system is designed to be safe, using this Beta software with a **production or real financial database** is done at the user's own risk. By using this tool, the user explicitly accepts all risks of potential data loss, corruption, or inconsistency within their local SQLite (`.mmb` / `.emb`) file.
+* **No Liability**: The developers shall not be held responsible for any financial discrepancies, loss of information, or damages arising from the use of this Beta synchronization tool.
+* **No Guarantees**: The software is provided "AS-IS" without any warranties regarding uptime, data integrity, or synchronization accuracy.
 
 ### 3. Data Privacy & Handling
-* **No Data Inspection**: The developer **does not read, process, or use the synchronized data** for debugging, validation, or any other purposes. Data remains private and isolated to the user's account.
-* **Support & Debugging**: If an user encounters an issue, they are encouraged to report it via **GitHub Issues**. Debugging will be handled through logs or samples provided voluntarily by the user, never by inspecting the cloud database.
-* **Data Ownership & Persistence**: 
-    * All financial data remains stored on the **user's local device**. 
-    * The cloud synchronization serves only as a bridge to simplify data distribution between devices.
-    * **Cloud deletion does not imply local deletion**: Deleting records or account data from the cloud service will not result in the deletion of the local database on the user's PC.
+* **Self-Managed Backend**: `mmex-sync` connects exclusively to the PocketBase backend configured by the user (either a local network / self-hosted PocketBase instance or the user's own PocketBase Cloud instance). The `mmex-sync` developers **do not host, read, process, or have access to** your synchronized financial data.
+* **Support & Debugging**: If a user encounters an issue, they are encouraged to report it via **GitHub Issues**. Debugging is handled strictly through anonymized logs or sample databases voluntarily provided by the user.
+* **Data Ownership & Persistence**:
+    * All financial data remains stored on the **user's local device**.
+    * The PocketBase backend serves only as a bridge to synchronize data between your devices.
+    * **Remote deletion does not imply local deletion**: Deleting records from your PocketBase instance will not delete the local database on your PC unless you sync those deletions.
 
-### 4. Security & Multi-tenancy
-* **Isolation**: Each user's data is strictly isolated via a multi-tenant architecture. Access is restricted to the authenticated owner through server-side hooks.
-* **Encryption**: Data transmission between the Sidecar/Android app and the cloud is encrypted via HTTPS.
+### 4. Security
+* **Encryption in Transit**: Data transmission between `mmex-sync` / the Android app and a remote PocketBase server should use HTTPS (supported out of the box by PocketBase Cloud or via a reverse proxy on self-hosted setups).
+* **Local Secret Protection**: Session tokens and optional `.emb` database passwords are stored locally encrypted with AES-256-GCM; plaintext remote passwords are never saved to disk.
 
 ### 5. User Agreement
-By creating an account and using the MMEX Sync POC, you acknowledge that you have read, understood, and agreed to these terms. You are strongly advised to **backup your local database** before performing any synchronization tasks.
+By using **MMEX Sync (Beta)**, you acknowledge that you have read, understood, and agreed to these terms. You are strongly advised to **back up your local database** before performing any synchronization tasks.
