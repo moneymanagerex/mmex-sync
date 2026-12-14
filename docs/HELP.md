@@ -151,7 +151,7 @@ mmex-sync --cli --run
    * **Encrypted Database Password (`.emb`)**: Shown automatically when the path ends with `.emb`. Check **Save protected password** to store it encrypted (AES-256-GCM) in your profile.
 2. **🌐 Remote Cloud Server**
    * **Remote Provider**: Select the cloud backend (`PocketBase`).
-   * **Server URL**: Endpoint of your PocketBase server (e.g., `https://mmex-sync.prudenzano.org` or `http://127.0.0.1:8090`).
+   * **Server URL**: Endpoint of your PocketBase server (e.g., `https://your-instance.pocketbasecloud.com` or `http://127.0.0.1:8090`).
    * **Email / Username**: Your PocketBase account email/identity.
    * **Remote Password**: Your account password. Used to obtain or refresh the encrypted JWT token; never stored in plaintext.
 3. **⚙️ MMEX Execution & Mode**
@@ -254,7 +254,7 @@ MMEX_DB_PATH=~/Documents/finances.emb
 MMEX_FILE_PASSWORD=MyDatabasePassword
 MMEX_EXE_PATH=/usr/bin/mmex
 MMEX_REMOTE_PROVIDER=pocketbase
-MMEX_REMOTE_URL=https://mmex-sync.prudenzano.org
+MMEX_REMOTE_URL=https://your-instance.pocketbasecloud.com
 MMEX_REMOTE_USER=user@example.com
 MMEX_REMOTE_PASS=MyCloudPassword
 MMEX_VERBOSE=true
@@ -273,7 +273,7 @@ mmex-sync --setDefaultMode=run
 # 2. First-time headless authentication & full synchronization
 mmex-sync --cli --profile=personal \
   --db="~/Finances/my_data.mmb" \
-  --url="https://mmex-sync.prudenzano.org" \
+  --url="https://your-instance.pocketbasecloud.com" \
   --user="me@example.com" \
   --pass="MySecretPass" \
   --sync
@@ -332,7 +332,7 @@ Directory contents:
 {
   "dbPath": "~/Finances/sample.mmb",
   "serverType": "pocketbase",
-  "pbUrl": "https://mmex-sync.prudenzano.org",
+  "pbUrl": "https://your-instance.pocketbasecloud.com",
   "pbAuthCollection": "users",
   "pbUser": "user@example.com",
   "encryptedToken": "v1:...",

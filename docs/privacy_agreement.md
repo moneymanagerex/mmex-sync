@@ -4,36 +4,35 @@ title: Privacy Agreement - MMEX Sync
 nav_order: 6
 ---
 
-# MMEX Sync POC - Privacy Policy, Disclaimer & Term of Use
+# MMEX Sync (Beta) - Privacy Policy, Disclaimer & Terms of Use
 
-### Terms of Use (POC)
+### Terms of Use (Beta)
 
 By using the **MMEX Sync Engine** system, you agree to the following terms and conditions:
 
-1. **Experimental Nature:** You confirm that you are aware that this software is currently a Proof of Concept (POC). It must **NOT** be used with real financial data unless you have up-to-date backup copies.
-2. **Data Inspection:** Your financial data sent to the shared test instance is encrypted and protected by PocketBase rules and **will not be inspected or read** by the developers, except for strict technical requirements related to database debugging (subject to prior consent or in a completely anonymized form).
-3. **Server Maintenance:** The administrators of the shared server reserve the right to wipe or clear the tables in the event of critical updates to the schema or the synchronization protocol.
+1. **Beta Software Nature:** You confirm that you are aware that this software is currently in **Beta**. While designed to be safe and reliable, it should only be used with real financial data if you maintain up-to-date backup copies.
+2. **Self-Managed Backend:** `mmex-sync` connects exclusively to the PocketBase instance you configure (either on your local network / self-hosted server or on your own PocketBase Cloud account). The `mmex-sync` developers **do not host, inspect, or have access to** your synchronized financial data.
+3. **Third-Party Hosting:** If you choose to host your PocketBase instance on a third-party service such as PocketBase Cloud, your server data is subject to that provider's terms of service and privacy policy.
 
-
-### 1. Purpose of the POC
-This service is a **Proof of Concept (POC)** designed strictly for technical testing of the record-level synchronization engine for Money Manager Ex. It is not a commercial product.
+### 1. Purpose of the Beta
+**MMEX Sync** is an open-source **Beta** synchronization engine for Money Manager Ex, under active development and community testing. It is not a commercial product.
 
 ### 2. Assumption of Risk & Liability (Disclaimer)
-* **Production Database Risk**: While the system is designed to be safe, using this POC with a **production or real financial database** is done at the user's own risk. By using this service, the user explicitly accepts all risks of potential data loss, corruption, or inconsistency within their local SQLite (`.mmb`) file.
-* **No Liability**: The developer shall not be held responsible for any financial discrepancies, loss of information, or damages arising from the use of this experimental synchronization tool.
-* **No Guarantees**: The service is provided "AS-IS" without any warranties regarding uptime, data integrity, or synchronization accuracy.
+* **Production Database Risk**: While the system is designed to be safe, using this Beta software with a **production or real financial database** is done at the user's own risk. By using this tool, the user explicitly accepts all risks of potential data loss, corruption, or inconsistency within their local SQLite (`.mmb` / `.emb`) file.
+* **No Liability**: The developers shall not be held responsible for any financial discrepancies, loss of information, or damages arising from the use of this Beta synchronization tool.
+* **No Guarantees**: The software is provided "AS-IS" without any warranties regarding uptime, data integrity, or synchronization accuracy.
 
 ### 3. Data Privacy & Handling
-* **No Data Inspection**: The developer **does not read, process, or use the synchronized data** for debugging, validation, or any other purposes. Data remains private and isolated to the user's account.
-* **Support & Debugging**: If an user encounters an issue, they are encouraged to report it via **GitHub Issues**. Debugging will be handled through logs or samples provided voluntarily by the user, never by inspecting the cloud database.
-* **Data Ownership & Persistence**: 
-    * All financial data remains stored on the **user's local device**. 
-    * The cloud synchronization serves only as a bridge to simplify data distribution between devices.
-    * **Cloud deletion does not imply local deletion**: Deleting records or account data from the cloud service will not result in the deletion of the local database on the user's PC.
+* **No Data Inspection**: The developers **do not read, process, or use your synchronized data** for debugging, validation, or any other purposes. All data remains under your control on your own PocketBase instance.
+* **Support & Debugging**: If a user encounters an issue, they are encouraged to report it via **GitHub Issues**. Debugging is handled strictly through anonymized logs or sample databases provided voluntarily by the user.
+* **Data Ownership & Persistence**:
+    * All financial data remains stored on the **user's local device**.
+    * The PocketBase backend serves only as a bridge to synchronize data between your devices.
+    * **Remote deletion does not imply local deletion**: Deleting records or your PocketBase instance will not delete the local database on your PC unless those deletions are synced.
 
-### 4. Security & Multi-tenancy
-* **Isolation**: Each user's data is strictly isolated via a multi-tenant architecture. Access is restricted to the authenticated owner through server-side hooks.
-* **Encryption**: Data transmission between the Sidecar/Android app and the cloud is encrypted via HTTPS.
+### 4. Security
+* **Encryption in Transit**: Data transmission between `mmex-sync` / the Android app and a remote PocketBase server should use HTTPS (enabled by default on PocketBase Cloud or via a reverse proxy on self-hosted setups).
+* **Local Secret Protection**: Session tokens and optional `.emb` database passwords are encrypted locally with AES-256-GCM; plaintext remote passwords are never saved to disk.
 
 ### 5. User Agreement
-By creating an account and using the MMEX Sync POC, you acknowledge that you have read, understood, and agreed to these terms. You are strongly advised to **backup your local database** before performing any synchronization tasks.
+By using **MMEX Sync (Beta)**, you acknowledge that you have read, understood, and agreed to these terms. You are strongly advised to **back up your local database** before performing any synchronization tasks.
