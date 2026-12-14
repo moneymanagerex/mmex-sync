@@ -1,12 +1,12 @@
 # MMEX Sync Engine (Sidecar Architecture in Rust)
 
 > [!WARNING]
-> This is a **Proof of Concept (POC)**, not production-ready software. It is still under active development and may not work perfectly in all edge cases.
+> This software is currently in **BETA**. While actively tested and functional, it is still under development—always keep a backup of your database before syncing.
 
 [![pages-build-deployment](https://github.com/moneymanagerex/mmex-sync/actions/workflows/pages/pages-build-deployment/badge.svg)](https://github.com/moneymanagerex/mmex-sync/actions/workflows/pages/pages-build-deployment)
 [![Run CI on Pull Request](https://github.com/moneymanagerex/mmex-sync/actions/workflows/ci.yml/badge.svg)](https://github.com/moneymanagerex/mmex-sync/actions/workflows/ci.yml)
 [![Create Production Release](https://github.com/moneymanagerex/mmex-sync/actions/workflows/release.yml/badge.svg?branch=stable)](https://github.com/moneymanagerex/mmex-sync/actions/workflows/release.yml)
-![Service Status](https://img.shields.io/badge/dynamic/json?style=flat&label=Shared%20Server&query=%24.message&color=success&url=https%3A%2F%2Fmmex-sync.prudenzano.org%2Fapi%2Fhealth)
+![Stage: Beta](https://img.shields.io/badge/Stage-Beta-yellow?style=flat)
 
 [![GitHub Release](https://img.shields.io/github/v/release/moneymanagerex/mmex-sync?include_prereleases&label=github%20release)](https://github.com/moneymanagerex/mmex-sync/releases/latest)
 
@@ -35,44 +35,44 @@ The Sync Engine operates as a lightweight standalone native binary alongside MME
 
 ### 📱 Android Sync App
 
-For Android synchronization, you **must use** the specific sync-enabled version of the application:
-* **File to use:** `ammx-X.Y.Z-sync-release.apk` (where `X.Y.Z` represents the version).
-* **Download:** Available on the official GitHub repository releases: 👉 **[Latest Releases](https://github.com/moneymanagerex/android-money-manager-ex/releases/latest)**.
+Synchronization is built directly into **Money Manager Ex for Android**, distributed through the official channels:
+* **Google Play Store**
+* **F-Droid**
+* **GitHub Releases:** 👉 **[Latest Releases](https://github.com/moneymanagerex/android-money-manager-ex/releases/latest)**
 
 For detailed configuration instructions, refer to the [Sync Setup Guide (First Run)](docs/startup.md).
 
 ---
 
 ## ⚠️ IMPORTANT: DISCLAIMER & WARNING
-**This is a Proof of Concept (POC).** This software is provided for **testing purposes only**. It is **NOT** intended for use with real, production, or important financial databases.
+**This software is currently in BETA.** While it is designed to be safe and reliable, it is still under active testing.
 
 * **No Warranty:** This code is provided "as is" without any warranty of any kind.
 * **Liability:** The author(s) decline any responsibility for data loss, database corruption, or financial discrepancies resulting from the use of this software.
-* **Safety First:** Always use a **copy** of your database (e.g., `sample_db.mmb`) for testing.
+* **Safety First:** Always keep a **backup** of your database before enabling or running synchronization.
 
 > [!WARNING]
-> Using this tool on your primary financial database is a great way to discover your inner "minimalist" by accidentally deleting your entire net worth. If your bank account suddenly looks as empty as a fridge on a Monday morning, don't say we didn't warn you! 💸🔥
+> Always back up your financial database before testing new Beta releases—if something goes wrong, a fresh backup ensures your data stays completely safe!
 
 ---
 
 ## 🌐 Server Hosting Options
 
-The Sync Engine requires a PocketBase backend to coordinate data across devices. You have two main options for setting up the server:
+The Sync Engine requires a **PocketBase** backend to coordinate data across devices. You have two main options for setting up your own private server:
 
-### 1. Community Shared Server (Easiest)
-If you don't want to manage your own infrastructure, you can request access to the unofficial test shared instance hosted at:
-👉 **[mmex-sync.prudenzano.org](https://mmex-sync.prudenzano.org)**
+### 1. PocketBase Cloud — Free Tier (Easiest)
+If you don't want to manage your own server or expose your home network to the internet, you can use the free tier of **PocketBase Cloud**:
+👉 **[pocketbasecloud.com](https://pocketbasecloud.com)**
 
-* **Self-Service Control Panel:** A portal is available at [mmex-sync.prudenzano.org/selfservice/](https://mmex-sync.prudenzano.org/selfservice/) where you can manage your sync data (export data, clear sync data, or completely delete your account).
+* Create a free PocketBase instance directly from your browser.
+* Import the required collections schema using `pb_schema_selfhost.json` (see [Setup PocketBase Server](README_POCKETBASE.md)).
+* Use your PocketBase Cloud instance URL during setup (e.g., `https://your-instance.pocketbasecloud.com`).
 
-> [!NOTE]
-> Access to the shared server may require registration or approval. Please check the website for instructions on how to request your credentials.
-
-### 2. Self-Hosted Server (Private & Control)
-For maximum privacy and control over your financial data, you can easily deploy your own PocketBase instance on any cloud provider, VPS, or home server (e.g., Raspberry Pi, Docker, etc.).
-* Download PocketBase from the official website.
-* Deploy the required collections schema (see the `pb_schema_selfhost.json` file).
-* Use your custom URL during setup (e.g., `http://your-vps-ip:8090`).
+### 2. Local Network / Self-Hosted Server (Maximum Privacy & Control)
+For complete privacy and zero external dependencies, you can deploy your own PocketBase instance on your **local network** (PC, NAS, Raspberry Pi, Docker) or on a private VPS:
+* Download PocketBase from the official [PocketBase website](https://pocketbase.io/).
+* Import the required collections schema (see `pb_schema_selfhost.json` and [Setup PocketBase Server](README_POCKETBASE.md)).
+* Use your local or custom URL during setup (e.g., `http://192.168.1.100:8090` or `http://127.0.0.1:8090`).
 
 ---
 
@@ -108,7 +108,7 @@ From the Desktop GUI you can:
 | **Database Password** | `Database Password (.emb)` | Conditional | Used when opening an encrypted `.emb` database to transparently decrypt/encrypt it during synchronization. |
 | **Save DB Password** | `Save encrypted password in profile` | Optional | Securely stores the `.emb` password encrypted (AES-256-GCM) in the local profile file. |
 | **Server Type** | `Server Type` | Yes | Remote backend provider (`pocketbase` by default). |
-| **Server URL** | `Server URL` | Yes | HTTP/HTTPS endpoint of your PocketBase instance (e.g., `https://mmex-sync.prudenzano.org` or `http://127.0.0.1:8090`). |
+| **Server URL** | `Server URL` | Yes | HTTP/HTTPS endpoint of your PocketBase instance (e.g., `https://your-instance.pocketbasecloud.com` or `http://127.0.0.1:8090`). |
 | **Server User** | `User / Email` | Yes | Email address or username registered on your PocketBase instance. |
 | **Server Password** | `Password` | Setup / Edit | Your PocketBase account password. Used to authenticate and obtain an encrypted JWT session token; plaintext passwords are never stored on disk. |
 | **Auth Collection** | `Auth Collection` | Yes | PocketBase authentication collection name (defaults to `users`). |

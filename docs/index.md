@@ -8,9 +8,8 @@ nav_order: 1
 # MMEX Sync (Sidecar Architecture)
 
 <div style="display: flex; gap: 10px; margin-bottom: 20px;">
-  <img src="https://img.shields.io/badge/Stage-Pilot-yellow?style=for-the-badge" alt="Pilot Stage">
+  <img src="https://img.shields.io/badge/Stage-Beta-yellow?style=for-the-badge" alt="Beta Stage">
   <img src="https://github.com/moneymanagerex/mmex-sync/actions/workflows/release.yml/badge.svg?branch=stable" alt="Production Release">
-  <img src="https://img.shields.io/badge/dynamic/json?style=flat&label=Shared%20Server%20Status&query=%24.message&color=success&url=https%3A%2F%2Fmmex-sync.prudenzano.org%2Fapi%2Fhealth" alt="Shared Server Status">
 </div>
 
 <div style="display: flex; gap: 10px; margin-bottom: 20px;">
@@ -41,11 +40,11 @@ See the synchronization engine in action below:
 ## ⚠️ IMPORTANT: Disclaimer & Warnings
 
 > [!WARNING]
-> **This is a Proof of Concept (POC).** This software is provided for **testing and educational purposes only**. It is **NOT** intended for use with real or production financial databases.
+> **This software is currently in BETA.** While actively tested and functional, it is still under development. Always keep a **backup** of your financial database before enabling or running synchronization.
 
 * **No Warranty:** This code is provided "as is" without any warranty of any kind.
 * **Liability:** The authors decline any responsibility for data loss, database corruption, or financial discrepancies resulting from the use of this software.
-* **Safety First:** Always use a **copy** of your database (e.g., `sample_db.mmb`) for testing purposes.
+* **Safety First:** Always maintain a fresh **backup** of your database (e.g., `sample_db.mmb`) before syncing.
 
 ---
 
@@ -64,11 +63,10 @@ See [Help](HELP.md)
 
 ## 🌐 Server Hosting Options
 
-The Sync Engine requires a PocketBase backend to coordinate data across devices. You have two options:
+The Sync Engine requires a **PocketBase** backend to coordinate data across devices. You have two main options for setting up your own private server:
 
-1. **Community Shared Server (Easiest):** Request access to the unofficial test shared instance hosted at [mmex-sync.prudenzano.org](https://mmex-sync.prudenzano.org).
-   * **Control Panel:** A self-service portal is available at [mmex-sync.prudenzano.org/selfservice/](https://mmex-sync.prudenzano.org/selfservice/) where you can manage your sync data (export data, clear sync data, or completely delete your account).
-2. **Self-Hosted Server (Privacy & Control):** Deploy your own PocketBase instance on a VPS, Docker, or Raspberry Pi using the schemas available in the `pb_schema_selfhost.json` file.
+1. **PocketBase Cloud — Free Tier (Easiest):** Provision a free managed PocketBase instance at [pocketbasecloud.com](https://pocketbasecloud.com) and import the required collections schema from `pb_schema_selfhost.json`.
+2. **Local Network / Self-Hosted Server (Maximum Privacy & Control):** Deploy your own PocketBase instance on your local network (PC, NAS, Raspberry Pi, Docker) or a private VPS using the schema in `pb_schema_selfhost.json`.
 
 ---
 
@@ -119,9 +117,8 @@ mmex-sync --setDefaultMode=run  # Or watch
 
 ---
 
-## 📋 POC Access Request & Feedback
+## 📋 Beta Feedback & Issue Reporting
 
-* **Want to test the synchronization?** Fill out the [Access Request Form](https://docs.google.com/forms/d/e/1FAIpQLSfGGjVGEvB14j_h_dSCHGTs3W5N9RqmwBNYAgLtr6382zrtqQ/viewform) to obtain a dedicated test account on the shared server.
-* **Help us improve:** Take 2 minutes to complete our survey and help us refine the sync protocol.
+* **Found a bug or have a suggestion?** Open an issue on [GitHub Issues](https://github.com/moneymanagerex/mmex-sync/issues) to help us stabilize the Beta release and improve the synchronization engine.
 
-Before requesting access, please make sure you have read and agreed to our [Privacy Agreement](privacy_agreement.md).
+Before getting started, please make sure you have read our [Privacy Policy & Disclaimer](privacy_agreement.md).

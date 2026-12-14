@@ -12,11 +12,11 @@ This guide explains the correct procedure to set up the new synchronization syst
 
 ---
 
-## 1. Prerequisites: Account Registration
+## 1. Prerequisites: PocketBase Backend Setup
 
-Before you begin, you need to set up your authentication credentials. You can choose one of the following methods:
-* **Online Service:** Register on the unofficial website by filling out the signup form to get your username and password. Please fill out suvery form at [mmex-sync.prudenzano.org](https://mmex-sync.prudenzano.org).
-* **Local Docker Instance:** If you prefer to have full control over your data, you can set up and run your own self-hosted PocketBase Docker instance.
+Before you begin, you need a **PocketBase** instance configured with the `pb_schema_selfhost.json` schema and your superuser/admin credentials. You can choose one of the following options:
+* **PocketBase Cloud (Free Tier — Easiest):** Create a free managed PocketBase instance at [pocketbasecloud.com](https://pocketbasecloud.com), open its Admin UI (`/_/`), and import `pb_schema_selfhost.json` under **Settings > Import collections**.
+* **Local Network / Self-Hosted Instance:** Download PocketBase from [pocketbase.io](https://pocketbase.io/) (or run it via Docker) on a PC, NAS, Raspberry Pi, or private VPS on your local network, then import `pb_schema_selfhost.json` in the Admin UI.
 
 ---
 
@@ -29,11 +29,11 @@ If you regularly use MoneyManagerEx on Windows, follow these steps:
 3. **Configuration & Conversion:** The executable will prompt you for your login credentials (obtained in Step 1). The program will then automatically convert your standard database into a PocketBase-synchronized database.
 4. **Windows Setup Complete:** From this point forward, your Windows instance will communicate with PocketBase automatically and seamlessly.
    > ⚠️ **Important:** From this point onward, **do not launch the standard MMEX Windows application directly**, especially if you use scheduled transactions. If you open the standard MMEX without `MMEX Sync` and have "autopost" enabled, you will likely end up with duplicated scheduled transactions (as one will post on Windows and another from Android). Always use the `MMEX Sync` executable.
-5. **Android Setup:** 
-   * Download and install the Android version specifically prepared for synchronization: `ammx-X.Y.Z-sync-release.apk` (where `X.Y.Z` is the version number), which can be downloaded from the official repository release page: [Latest Releases](https://github.com/moneymanagerex/android-money-manager-ex/releases/latest).
+5. **Android Setup:**
+   * Install or update **Money Manager Ex for Android** from **Google Play Store** or **F-Droid** (also available via [GitHub Releases](https://github.com/moneymanagerex/android-money-manager-ex/releases/latest)).
    * Open the app on your Android device.
    * Initialize the application by choosing the option to download the remote database from PocketBase.
-   * Enter your credentials. The device will download the data and will be ready for **offline** use, staying fully synced with Windows through the PocketBase server.
+   * Enter your PocketBase server URL and credentials. The device will download the data and will be ready for **offline** use, staying fully synced with your desktop through the PocketBase server.
 
 
 ---
@@ -71,5 +71,5 @@ mmex-sync --clearServer --clearDB
 
 After running this command, your database will return to its standard, standalone format.
 
-* **Account/Data Management**: You can also use the self-service portal at [mmex-sync.prudenzano.org/selfservice/](https://mmex-sync.prudenzano.org/selfservice/) to export your data, clear your sync data from the server, or completely delete your account.
+* **Server Cleanup:** You can also manage or delete your PocketBase instance and collections directly from your PocketBase Admin UI (`/_/`).
 
